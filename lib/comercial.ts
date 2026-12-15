@@ -49,6 +49,7 @@ export type Negocio = {
   organizacao_id: number;
   organizacao_nome: string;
   organizacao_tipo: string;
+  organizacao_cidade?: string | null;
   titulo: string;
   etapa: Etapa;
   valor_mensal: number | null;
@@ -80,6 +81,8 @@ export type Contato = {
   organizacao_id: number;
   nome: string;
   cargo: string | null;
+  especialidade?: string | null;
+  instagram?: string | null;
   email: string | null;
   telefone: string | null;
 };
@@ -303,4 +306,165 @@ export function formatarTamanho(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1).replace(".", ",")} MB`;
+}
+
+// Lead = negócio na etapa Lead, com os dados do contato (GET /comercial/leads).
+export type Lead = {
+  id: number;
+  organizacao_id: number;
+  titulo: string;
+  responsavel: string;
+  criado_em: string;
+  nome: string;
+  especialidade: string | null;
+  telefone: string | null;
+  email: string | null;
+  instagram: string | null;
+  cidade: string | null;
+  origem: string | null;
+  contato_id: number | null;
+};
+
+// Origens sugeridas no cadastro do lead (o campo aceita outro texto).
+export const ORIGENS_LEAD = ["Instagram", "Indicação", "Evento", "Site", "Outro"] as const;
+
+// Especializações comuns, para tocar em vez de digitar.
+export const ESPECIALIDADES_LEAD = [
+  "Nutrição esportiva", "Nutrição clínica", "Materno-infantil", "Emagrecimento", "Comportamental", "Funcional",
+] as const;
+
+const semAcento = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+
+// Busca na lista de leads por nome, especialização, telefone ou e-mail (sem acento nem caixa).
+export function filtrarLeads<T extends Pick<Lead, "nome" | "especialidade" | "telefone" | "email"> & Partial<Pick<Lead, "instagram" | "cidade">>>(
+  leads: T[],
+  busca: string,
+): T[] {
+  const q = semAcento(busca.trim()).replace(/^@/, "");
+  if (!q) return leads;
+  return leads.filter((l) =>
+    [l.nome, l.especialidade, l.telefone, l.email, l.instagram, l.cidade].some((t) => t && semAcento(t).includes(q)),
+  );
+}
+
+// Link do WhatsApp (wa.me) a partir do telefone digitado; null se faltar DDD.
+export function linkWhatsApp(telefone: string | null | undefined): string | null {
+  const d = (telefone ?? "").replace(/\D/g, "");
+  if (d.length < 10) return null;
+  return `https://wa.me/${d.length <= 11 ? `55${d}` : d}`;
+}
+
+// Link do perfil do Instagram a partir do usuário guardado (sem @).
+export function linkInstagram(usuario: string | null | undefined): string | null {
+  return usuario ? `https://instagram.com/${usuario}` : null;
+}
+
+// Percentual da análise de leads; null com menos de 5 leads (poucos casos enganam).
+export function taxaLeads(parte: number, total: number): string | null {
+  if (total < 5) return null;
+  const valor = Math.round((parte / total) * 1000) / 10;
+  return `${String(valor).replace(".", ",")}%`;
+}
+
+export type AnaliseLeads = {
+  por_origem: { origem: string; total: number; avancaram: number; pilotos: number; ganhos: number }[];
+  por_semana: { semana: string; total: number }[];
+  sem_contato: { id: number; nome: string; telefone: string | null; responsavel: string; dias: number }[];
+};
+
+// Telefone brasileiro: só números, no máximo 11 dígitos (DDD + número), formatado enquanto digita.
+// "+55" colado é descartado. Ex.: "31999990000" -> "(31) 99999-0000".
+export function mascaraTelefone(texto: string): string {
+  let d = texto.replace(/\D/g, "");
+  if (d.length > 11 && d.startsWith("55")) d = d.slice(2);
+  d = d.slice(0, 11);
+  if (!d) return "";
+  if (d.length <= 2) return `(${d}`;
+  if (d.length <= 6) return `(${d.slice(0, 2)}) ${d.slice(2)}`;
+  if (d.length <= 10) return `(${d.slice(0, 2)}) ${d.slice(2, 6)}-${d.slice(6)}`;
+  return `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}`;
+}
+
+export type ErrosLead = Partial<Record<"nome" | "telefone" | "email" | "especialidade" | "cidade", string>>;
+
+// DDDs que existem no Brasil.
+export const DDDS = new Set([
+  11, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 24, 27, 28, 31, 32, 33, 34, 35, 37, 38, 41, 42, 43, 44, 45, 46,
+  47, 48, 49, 51, 53, 54, 55, 61, 62, 63, 64, 65, 66, 67, 68, 69, 71, 73, 74, 75, 77, 79, 81, 82, 83, 84, 85,
+  86, 87, 88, 89, 91, 92, 93, 94, 95, 96, 97, 98, 99,
+]);
+
+// Erro do telefone brasileiro (já sem máscara) ou undefined se estiver certo ou vazio.
+export function erroTelefone(telefone: string): string | undefined {
+  const d = telefone.replace(/\D/g, "");
+  if (!d) return undefined;
+  if (d.length !== 10 && d.length !== 11) return "Telefone com DDD: (31) 99999-9999.";
+  if (!DDDS.has(Number(d.slice(0, 2)))) return "DDD inválido.";
+  if (d.length === 11 && d[2] !== "9") return "Celular começa com 9 depois do DDD.";
+  if (d.length === 10 && !"2345".includes(d[2])) return "Telefone fixo começa com 2, 3, 4 ou 5 depois do DDD.";
+  return undefined;
+}
+
+const EMAIL_VALIDO = /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i;
+
+// Erros do formulário de lead, por campo (o servidor valida de novo).
+export function validarLead(campos: {
+  nome: string;
+  telefone: string;
+  email: string;
+  especialidade?: string;
+  cidade?: string;
+}): ErrosLead {
+  const erros: ErrosLead = {};
+  if (!campos.nome.trim()) erros.nome = "Informe o nome.";
+  const tel = erroTelefone(campos.telefone);
+  if (tel) erros.telefone = tel;
+  const email = campos.email.trim();
+  if (email && !EMAIL_VALIDO.test(email)) erros.email = "E-mail inválido.";
+  for (const campo of ["especialidade", "cidade"] as const) {
+    const valor = (campos[campo] ?? "").trim();
+    if (valor && !/\p{L}/u.test(valor)) erros[campo] = "Use letras.";
+  }
+  return erros;
+}
+
+// Provedores de e-mail mais usados no Brasil, na ordem em que aparecem para completar.
+export const PROVEDORES_EMAIL = ["gmail.com", "hotmail.com", "outlook.com", "yahoo.com.br", "yahoo.com", "icloud.com", "live.com", "bol.com.br", "uol.com.br"];
+
+// Depois do @, oferece os provedores que começam com o que já foi digitado.
+export function completarEmail(email: string): string[] {
+  const arroba = email.indexOf("@");
+  if (arroba < 1) return [];
+  const usuario = email.slice(0, arroba);
+  const dominio = email.slice(arroba + 1).toLowerCase();
+  if (PROVEDORES_EMAIL.includes(dominio)) return [];
+  return PROVEDORES_EMAIL.filter((p) => p.startsWith(dominio)).map((p) => `${usuario}@${p}`);
+}
+
+function distancia(a: string, b: string): number {
+  const linha = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    let anterior = linha[0];
+    linha[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const guardado = linha[j];
+      linha[j] = Math.min(linha[j] + 1, linha[j - 1] + 1, anterior + (a[i - 1] === b[j - 1] ? 0 : 1));
+      anterior = guardado;
+    }
+  }
+  return linha[b.length];
+}
+
+// "ana@gmail.con" -> "ana@gmail.com": corrige domínio parecido (até 2 letras de diferença) com um provedor comum.
+export function sugerirEmail(email: string): string | null {
+  const arroba = email.indexOf("@");
+  if (arroba < 1) return null;
+  const dominio = email.slice(arroba + 1).toLowerCase();
+  if (!dominio.includes(".") || PROVEDORES_EMAIL.includes(dominio)) return null;
+  let melhor: { p: string; d: number } | null = null;
+  for (const p of PROVEDORES_EMAIL) {
+    const d = distancia(dominio, p);
+    if (d <= 2 && (!melhor || d < melhor.d)) melhor = { p, d };
+  }
+  return melhor ? `${email.slice(0, arroba)}@${melhor.p}` : null;
 }

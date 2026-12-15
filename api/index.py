@@ -156,6 +156,7 @@ class OrganizacaoCorpo(BaseModel):
 class ContatoCorpo(BaseModel):
     nome: str | None = None
     cargo: str | None = None
+    especialidade: str | None = None
     email: str | None = None
     telefone: str | None = None
 
@@ -1142,6 +1143,47 @@ class ImportacaoCorpo(BaseModel):
 def importar_comercial(corpo: ImportacaoCorpo, usuario: str = Depends(auth.usuario_atual)) -> dict:
     """Importa organizações/contatos/negócios de uma planilha CSV (texto no corpo)."""
     return _comercial(lambda: comercial.importar_csv(corpo.csv, usuario))
+
+
+class LeadCorpo(BaseModel):
+    """Corpo de `POST /comercial/leads`; a validação fica em `comercial.py` (422 em português)."""
+
+    nome: str | None = None
+    especialidade: str | None = None
+    telefone: str | None = None
+    email: str | None = None
+    instagram: str | None = None
+    cidade: str | None = None
+    origem: str | None = None
+
+
+@app.get("/api/comercial/leads")
+def listar_leads_comercial(usuario: str = Depends(auth.usuario_atual)) -> list[dict]:
+    """Negócios na etapa Lead, com nome, especialização, telefone e e-mail do contato."""
+    return comercial.listar_leads()
+
+
+@app.get("/api/comercial/leads/analise")
+def analise_leads_comercial(usuario: str = Depends(auth.usuario_atual)) -> dict:
+    """Leads por origem, novos por semana e sem contato há 3 dias ou mais."""
+    return comercial.analise_leads()
+
+
+@app.post("/api/comercial/leads", status_code=status.HTTP_201_CREATED)
+def criar_lead_comercial(corpo: LeadCorpo, usuario: str = Depends(auth.usuario_atual)) -> dict:
+    """Cadastra um lead num passo só: organização autônoma, contato e negócio em Lead."""
+    return _comercial(lambda: comercial.criar_lead(corpo.model_dump(), usuario))
+
+
+@app.put("/api/comercial/leads/{negocio_id}")
+def editar_lead_comercial(
+    negocio_id: int, corpo: LeadCorpo, usuario: str = Depends(auth.usuario_atual)
+) -> dict:
+    """Edita o lead depois do cadastro; só os campos enviados mudam (null apaga o valor)."""
+    return _comercial_404(
+        _comercial(lambda: comercial.editar_lead(negocio_id, corpo.model_dump(exclude_unset=True), usuario)),
+        "Lead",
+    )
 
 
 @app.get("/api/comercial/organizacoes")

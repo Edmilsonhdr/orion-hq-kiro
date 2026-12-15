@@ -102,29 +102,35 @@ export default function MetricasPiloto({ negocioId }: { negocioId: number }) {
         </div>
       )}
       <form className="com-form" onSubmit={registrar}>
-        <label>
-          Data
-          <input type="date" value={data} onChange={(e) => setData(e.target.value)} required />
-        </label>
-        <label>
-          Profissionais ativos
-          <input type="number" min={0} value={prof} onChange={(e) => setProf(e.target.value)} />
-        </label>
-        <label>
-          Pacientes cadastrados
-          <input type="number" min={0} value={cad} onChange={(e) => setCad(e.target.value)} />
-        </label>
-        <label>
-          Pacientes registrando
-          <input type="number" min={0} value={reg} onChange={(e) => setReg(e.target.value)} />
-        </label>
-        <label>
-          Observação
-          <input value={obs} maxLength={300} onChange={(e) => setObs(e.target.value)} />
-        </label>
-        <button type="submit" className="botao-destaque" disabled={salvando}>
-          {salvando ? "Salvando…" : "Registrar medição"}
-        </button>
+        <div className="com-linha">
+          <div className="com-campo">
+            <label htmlFor="mp-data">Data</label>
+            <input id="mp-data" type="date" value={data} onChange={(e) => setData(e.target.value)} required />
+          </div>
+          <div className="com-campo">
+            <label htmlFor="mp-prof">Profissionais ativos</label>
+            <input id="mp-prof" type="number" min={0} value={prof} onChange={(e) => setProf(e.target.value)} />
+          </div>
+        </div>
+        <div className="com-linha">
+          <div className="com-campo">
+            <label htmlFor="mp-cad">Pacientes cadastrados</label>
+            <input id="mp-cad" type="number" min={0} value={cad} onChange={(e) => setCad(e.target.value)} />
+          </div>
+          <div className="com-campo">
+            <label htmlFor="mp-reg">Pacientes registrando</label>
+            <input id="mp-reg" type="number" min={0} value={reg} onChange={(e) => setReg(e.target.value)} />
+          </div>
+        </div>
+        <div className="com-campo">
+          <label htmlFor="mp-obs">Observação</label>
+          <input id="mp-obs" value={obs} maxLength={300} onChange={(e) => setObs(e.target.value)} />
+        </div>
+        <div className="com-acoes">
+          <button type="submit" className="botao botao-destaque" disabled={salvando}>
+            {salvando ? "Salvando…" : "Registrar medição"}
+          </button>
+        </div>
       </form>
       {erro && (
         <p role="alert" className="doc-erro">

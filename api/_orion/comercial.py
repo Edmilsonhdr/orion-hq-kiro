@@ -43,7 +43,8 @@ DIAS_CONVERSAO = 90
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 _COL_NEGOCIO = """
-  n.id, n.organizacao_id, o.nome as organizacao_nome, o.tipo as organizacao_tipo, n.titulo, n.etapa,
+  n.id, n.organizacao_id, o.nome as organizacao_nome, o.tipo as organizacao_tipo, o.cidade as organizacao_cidade,
+  n.titulo, n.etapa,
   n.valor_mensal, n.pacientes_ativos, n.plano_interesse, n.usa_hoje, n.origem, n.responsavel,
   n.proximo_passo, n.proximo_passo_em, n.etapa_desde, n.fechado_em, n.motivo_perda,
   n.criado_em, n.atualizado_em
@@ -247,6 +248,8 @@ def _validar_contato(campos: dict[str, Any], completo: bool) -> dict[str, Any]:
         saida["nome"] = _texto(campos.get("nome"), "Nome", NOME_MAX, obrigatorio=True)
     if "cargo" in campos:
         saida["cargo"] = _texto(campos["cargo"], "Cargo", 100)
+    if "especialidade" in campos:
+        saida["especialidade"] = _texto(campos["especialidade"], "Especialização", 100)
     if "email" in campos:
         saida["email"] = _email(campos["email"])
     if "telefone" in campos:
@@ -267,10 +270,11 @@ def criar_contato(organizacao_id: int, campos: dict[str, Any]) -> Optional[dict]
         return None
     return db.um(
         """
-        insert into contatos (organizacao_id, nome, cargo, email, telefone)
-        values (%s, %s, %s, %s, %s) returning *
+        insert into contatos (organizacao_id, nome, cargo, especialidade, email, telefone)
+        values (%s, %s, %s, %s, %s, %s) returning *
         """,
-        (organizacao_id, dados["nome"], dados.get("cargo"), dados.get("email"), dados.get("telefone")),
+        (organizacao_id, dados["nome"], dados.get("cargo"), dados.get("especialidade"),
+         dados.get("email"), dados.get("telefone")),
     )
 
 
@@ -286,6 +290,325 @@ def editar_contato(contato_id: int, campos: dict[str, Any]) -> Optional[dict]:
 
 def excluir_contato(contato_id: int) -> bool:
     return db.executar("delete from contatos where id = %s", (contato_id,)) > 0
+
+
+# --- leads ---
+
+_INSTAGRAM = re.compile(r"^(?:https?://)?(?:www\.)?instagram\.com/", re.IGNORECASE)
+
+
+def _instagram(valor: Any) -> Optional[str]:
+    """Guarda só o usuário: tira @, link do instagram.com, barra e parâmetros."""
+    texto_ok = _texto(valor, "Instagram", 100)
+    if not texto_ok:
+        return None
+    usuario = _INSTAGRAM.sub("", texto_ok).split("?")[0].strip("/").lstrip("@").strip()
+    return usuario or None
+
+
+def _final_telefone(telefone: Optional[str]) -> Optional[str]:
+    """Últimos 10 dígitos (DDD + número), para achar o mesmo telefone com ou sem +55 e máscara."""
+    digitos = re.sub(r"\D", "", telefone or "")
+    return digitos[-10:] if len(digitos) >= 10 else None
+
+
+_DDDS = frozenset((
+    11, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 24, 27, 28, 31, 32, 33, 34, 35, 37, 38, 41, 42, 43, 44, 45, 46,
+    47, 48, 49, 51, 53, 54, 55, 61, 62, 63, 64, 65, 66, 67, 68, 69, 71, 73, 74, 75, 77, 79, 81, 82, 83, 84, 85,
+    86, 87, 88, 89, 91, 92, 93, 94, 95, 96, 97, 98, 99,
+))
+_EMAIL_LEAD = re.compile(r"^[^@\s]+@[^@\s]+\.[a-z]{2,}$", re.IGNORECASE)
+
+
+def _com_letras(valor: Optional[str], rotulo: str) -> Optional[str]:
+    if valor and not re.search(r"[^\W\d_]", valor):
+        raise ValueError(f"{rotulo}: use letras.")
+    return valor
+
+
+def _telefone_lead(valor: Any) -> Optional[str]:
+    """Telefone brasileiro com DDD, guardado como (31) 99999-0000; aceita +55 e qualquer máscara."""
+    texto_ok = _texto(valor, "Telefone", 40)
+    if not texto_ok:
+        return None
+    if re.search(r"[^\d\s()+\-.]", texto_ok):
+        raise ValueError("Telefone inválido: use só números, com DDD. Ex.: (31) 99999-9999.")
+    d = re.sub(r"\D", "", texto_ok)
+    if len(d) > 11 and d.startswith("55"):
+        d = d[2:]
+    if len(d) not in (10, 11):
+        raise ValueError("Telefone inválido: use só números, com DDD. Ex.: (31) 99999-9999.")
+    if int(d[:2]) not in _DDDS:
+        raise ValueError("DDD inválido.")
+    if len(d) == 11:
+        if d[2] != "9":
+            raise ValueError("Celular começa com 9 depois do DDD.")
+        return f"({d[:2]}) {d[2:7]}-{d[7:]}"
+    if d[2] not in "2345":
+        raise ValueError("Telefone fixo começa com 2, 3, 4 ou 5 depois do DDD.")
+    return f"({d[:2]}) {d[2:6]}-{d[6:]}"
+
+
+def _validar_lead(campos: dict[str, Any], parcial: bool = False) -> dict[str, Any]:
+    """Valida os campos do lead. Com `parcial`, só as chaves enviadas (as outras ficam como estão)."""
+    def tem(chave: str) -> bool:
+        return not parcial or chave in campos
+
+    dados: dict[str, Any] = {}
+    if tem("nome"):
+        dados["nome"] = _texto(campos.get("nome"), "Nome", NOME_MAX, obrigatorio=True)
+    if tem("especialidade"):
+        dados["especialidade"] = _com_letras(
+            _texto(campos.get("especialidade"), "Especialização", 100), "Especialização"
+        )
+    if tem("telefone"):
+        dados["telefone"] = _telefone_lead(campos.get("telefone"))
+    if tem("email"):
+        email = _email(campos.get("email"))
+        if email and not _EMAIL_LEAD.match(email):
+            raise ValueError("E-mail inválido.")
+        dados["email"] = email
+    if tem("instagram"):
+        dados["instagram"] = _instagram(campos.get("instagram"))
+    if tem("cidade"):
+        dados["cidade"] = _com_letras(_texto(campos.get("cidade"), "Cidade", 100), "Cidade")
+    if tem("origem"):
+        dados["origem"] = _texto(campos.get("origem"), "Origem", TEXTO_MAX)
+    return dados
+
+
+def _lead_repetido(cur: Any, dados: dict[str, Any], fora_org: Optional[int] = None) -> None:
+    """Conflito se outro contato já tem o mesmo telefone ou e-mail (de outra organização)."""
+    final = _final_telefone(dados.get("telefone"))
+    email = (dados.get("email") or "").lower() or None
+    if not final and not email:
+        return
+    cur.execute(
+        """
+        select c.nome from contatos c
+        where c.organizacao_id <> coalesce(%s, -1)
+          and ((%s::text is not null and right(regexp_replace(coalesce(c.telefone, ''), '\\D', '', 'g'), 10) = %s)
+               or (%s::text is not null and lower(c.email) = %s))
+        order by c.id limit 1
+        """,
+        (fora_org, final, final, email, email),
+    )
+    existente = cur.fetchone()
+    if existente:
+        raise ConflitoError(
+            f"Já existe um lead com esse telefone ou e-mail: {existente['nome']}."
+        )
+
+
+def criar_lead(campos: dict[str, Any], autor: str) -> Optional[dict]:
+    """Cadastra um lead num passo só: organização autônoma + contato + negócio em Lead.
+
+    Tudo na mesma transação: se algo falha (dado inválido, nome, telefone ou e-mail repetido),
+    nada fica gravado.
+    """
+    dados = _validar_lead(campos)
+    with db.conexao() as conn:
+        try:
+            with conn.transaction():
+                with conn.cursor() as cur:
+                    _lead_repetido(cur, dados)
+                    cur.execute(
+                        "insert into organizacoes (nome, tipo, cidade) values (%s, 'autonomo', %s) returning id",
+                        (dados["nome"], dados["cidade"]),
+                    )
+                    org_id = cur.fetchone()["id"]
+                    cur.execute(
+                        """
+                        insert into contatos (organizacao_id, nome, especialidade, email, telefone, instagram)
+                        values (%s, %s, %s, %s, %s, %s)
+                        """,
+                        (org_id, dados["nome"], dados.get("especialidade"), dados.get("email"),
+                         dados.get("telefone"), dados["instagram"]),
+                    )
+                    cur.execute(
+                        """
+                        insert into negocios (organizacao_id, titulo, etapa, responsavel, origem)
+                        values (%s, %s, 'lead', %s, %s) returning id
+                        """,
+                        (org_id, dados["nome"], autor, dados["origem"]),
+                    )
+                    negocio_id = cur.fetchone()["id"]
+                    cur.execute(
+                        "insert into interacoes (negocio_id, tipo, resumo, autor) values (%s, %s, %s, %s)",
+                        (negocio_id, TIPO_ALTERACAO, "Lead cadastrado", autor),
+                    )
+        except psycopg.errors.UniqueViolation:
+            raise ConflitoError("Já existe um lead ou organização com esse nome.") from None
+    return obter_negocio(negocio_id)
+
+
+def editar_lead(negocio_id: int, campos: dict[str, Any], por: str) -> Optional[dict]:
+    """Edita os dados do lead depois do cadastro. `None` se o negócio não existe.
+
+    Só muda o que veio em `campos` (chave com None apaga o valor). O nome muda o primeiro contato;
+    a organização e o título do negócio só acompanham quando tinham o mesmo nome da pessoa
+    (lead cadastrado pelo "Novo lead"), para não renomear uma clínica.
+    """
+    dados = _validar_lead(campos, parcial=True)
+    with db.conexao() as conn:
+        try:
+            with conn.transaction():
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        select n.organizacao_id, n.titulo, o.nome as org_nome
+                        from negocios n join organizacoes o on o.id = n.organizacao_id
+                        where n.id = %s for update of n
+                        """,
+                        (negocio_id,),
+                    )
+                    atual = cur.fetchone()
+                    if atual is None:
+                        return None
+                    org_id = atual["organizacao_id"]
+                    cur.execute(
+                        "select id, nome from contatos where organizacao_id = %s order by id limit 1", (org_id,)
+                    )
+                    contato = cur.fetchone()
+                    nome_antigo = (contato["nome"] if contato else atual["org_nome"]).strip().lower()
+                    _lead_repetido(
+                        cur, {"telefone": dados.get("telefone"), "email": dados.get("email")}, fora_org=org_id
+                    )
+
+                    campos_contato = {
+                        k: dados[k] for k in ("nome", "especialidade", "email", "telefone", "instagram") if k in dados
+                    }
+                    if contato and campos_contato:
+                        sets = ", ".join(f"{k} = %s" for k in campos_contato)
+                        cur.execute(
+                            f"update contatos set {sets} where id = %s", (*campos_contato.values(), contato["id"])
+                        )
+                    elif not contato:
+                        campos_contato.setdefault("nome", atual["org_nome"])
+                        colunas = ", ".join(campos_contato)
+                        marcas = ", ".join(["%s"] * len(campos_contato))
+                        cur.execute(
+                            f"insert into contatos (organizacao_id, {colunas}) values (%s, {marcas})",
+                            (org_id, *campos_contato.values()),
+                        )
+
+                    org_sets: dict[str, Any] = {}
+                    if "cidade" in dados:
+                        org_sets["cidade"] = dados["cidade"]
+                    if "nome" in dados and atual["org_nome"].strip().lower() == nome_antigo:
+                        org_sets["nome"] = dados["nome"]
+                    if org_sets:
+                        sets = ", ".join(f"{k} = %s" for k in org_sets)
+                        cur.execute(
+                            f"update organizacoes set {sets}, atualizado_em = now() where id = %s",
+                            (*org_sets.values(), org_id),
+                        )
+
+                    neg_sets: dict[str, Any] = {}
+                    if "origem" in dados:
+                        neg_sets["origem"] = dados["origem"]
+                    if "nome" in dados and atual["titulo"].strip().lower() == nome_antigo:
+                        neg_sets["titulo"] = dados["nome"]
+                    if neg_sets:
+                        sets = ", ".join(f"{k} = %s" for k in neg_sets)
+                        cur.execute(
+                            f"update negocios set {sets}, atualizado_em = now() where id = %s",
+                            (*neg_sets.values(), negocio_id),
+                        )
+                    cur.execute(
+                        "insert into interacoes (negocio_id, tipo, resumo, autor) values (%s, %s, %s, %s)",
+                        (negocio_id, TIPO_ALTERACAO, "Lead editado", por),
+                    )
+        except psycopg.errors.UniqueViolation:
+            raise ConflitoError("Já existe um lead ou organização com esse nome.") from None
+    return obter_negocio(negocio_id)
+
+
+def listar_leads() -> list[dict]:
+    """Negócios na etapa Lead com os dados do primeiro contato, do mais novo ao mais antigo."""
+    return db.consultar(
+        """
+        select n.id, n.organizacao_id, n.titulo, n.responsavel, n.criado_em, n.origem, o.cidade,
+               c.id as contato_id, coalesce(c.nome, n.titulo) as nome,
+               c.especialidade, c.telefone, c.email, c.instagram
+        from negocios n
+        join organizacoes o on o.id = n.organizacao_id
+        left join lateral (
+          select id, nome, especialidade, telefone, email, instagram from contatos
+          where organizacao_id = n.organizacao_id order by id limit 1
+        ) c on true
+        where n.etapa = 'lead'
+        order by n.criado_em desc, n.id desc
+        """
+    )
+
+
+DIAS_SEM_CONTATO = 3
+SEMANAS_ANALISE = 12
+_FUSO = "America/Sao_Paulo"
+
+
+def analise_leads() -> dict:
+    """Números dos leads: por origem (quantos avançaram, chegaram a piloto, fecharam),
+    leads novos por semana (últimas 12) e leads sem contato há 3 dias ou mais (nota não é contato).
+
+    Todo negócio nasce como lead, então a conta usa todos os negócios. "Avançou" é ter saído de
+    Lead para uma etapa que não seja Perdido (um perdido que chegou a andar conta).
+    """
+    por_origem = db.consultar(
+        """
+        select coalesce(nullif(trim(n.origem), ''), 'Sem origem') as origem,
+               count(*)::int as total,
+               count(*) filter (where n.etapa in ('contato','demonstracao','piloto','proposta','ganho')
+                 or (n.etapa = 'perdido' and exists (
+                   select 1 from interacoes i where i.negocio_id = n.id and i.tipo = 'etapa'
+                     and i.resumo not like '%%→ Perdido%%')))::int as avancaram,
+               count(*) filter (where n.etapa in ('piloto','proposta','ganho')
+                 or exists (select 1 from interacoes i where i.negocio_id = n.id and i.tipo = 'etapa'
+                              and i.resumo like '%%→ Piloto%%'))::int as pilotos,
+               count(*) filter (where n.etapa = 'ganho')::int as ganhos
+        from negocios n
+        group by 1
+        order by total desc, origem
+        """
+    )
+    por_semana = db.consultar(
+        f"""
+        with semanas as (
+          select generate_series(
+            date_trunc('week', (now() at time zone '{_FUSO}'))::date - (%s - 1) * 7,
+            date_trunc('week', (now() at time zone '{_FUSO}'))::date,
+            interval '7 days')::date as semana
+        )
+        select s.semana, count(n.id)::int as total
+        from semanas s
+        left join negocios n
+          on date_trunc('week', n.criado_em at time zone '{_FUSO}')::date = s.semana
+        group by s.semana
+        order by s.semana
+        """,
+        (SEMANAS_ANALISE,),
+    )
+    sem_contato = db.consultar(
+        f"""
+        select n.id, coalesce(c.nome, n.titulo) as nome, c.telefone, n.responsavel,
+               ((now() at time zone '{_FUSO}')::date - (n.criado_em at time zone '{_FUSO}')::date) as dias
+        from negocios n
+        left join lateral (
+          select nome, telefone from contatos where organizacao_id = n.organizacao_id order by id limit 1
+        ) c on true
+        where n.etapa = 'lead'
+          and (now() at time zone '{_FUSO}')::date - (n.criado_em at time zone '{_FUSO}')::date >= %s
+          and not exists (
+            select 1 from interacoes i where i.negocio_id = n.id and i.tipo = any(%s)
+          )
+        order by dias desc, n.id
+        """,
+        (DIAS_SEM_CONTATO, [t for t in TIPOS_INTERACAO if t != "nota"]),
+    )
+    for linha in por_semana:
+        linha["semana"] = linha["semana"].isoformat()
+    return {"por_origem": por_origem, "por_semana": por_semana, "sem_contato": sem_contato}
 
 
 # --- negócios ---

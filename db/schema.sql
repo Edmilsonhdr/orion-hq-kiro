@@ -162,6 +162,10 @@ create table if not exists contatos (
   criado_em timestamptz not null default now()
 );
 create index if not exists contatos_org_idx on contatos (organizacao_id);
+-- Especialização do contato (ex.: nutrição esportiva); usada no cadastro de lead.
+alter table contatos add column if not exists especialidade text;
+-- Instagram do contato, só o usuário (sem @ nem link).
+alter table contatos add column if not exists instagram text;
 
 create table if not exists negocios (
   id bigserial primary key,
