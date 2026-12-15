@@ -1,18 +1,23 @@
 "use client";
 
-// Comercial (spec comercial, Requirement 5): indicadores no topo e abas Hoje, Funil e Organizações.
+// Comercial (spec comercial, Requirement 5): indicadores no topo e abas Hoje, Leads, Funil e Organizações.
 // Sem polling: recarrega ao entrar e depois de cada alteração.
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import GraficoFunil from "../../../components/GraficoFunil";
 import ImportarPlanilha from "../../../components/ImportarPlanilha";
+import LeadForm from "../../../components/LeadForm";
+import AnaliseLeads from "../../../components/AnaliseLeads";
 import Funil from "../../../components/Funil";
 import Modal from "../../../components/Modal";
 import NegocioForm, { type DadosNegocio } from "../../../components/NegocioForm";
 import { enviar, excluir, obter } from "../../../lib/api";
 import {
   ROTULO_AREA,
+  filtrarLeads,
+  linkInstagram,
+  linkWhatsApp,
   ROTULO_ETAPA,
   ROTULO_TIPO_ORG,
   TIPOS_ORG,
@@ -22,7 +27,9 @@ import {
   porcentagem,
   situacaoPasso,
   type Etapa,
+  type AnaliseLeads as DadosAnalise,
   type Hoje,
+  type Lead,
   type Negocio,
   type Organizacao,
   type PilotoResumo,
@@ -30,7 +37,7 @@ import {
 } from "../../../lib/comercial";
 import { nomeUsuario } from "../../../lib/exibicao";
 
-type Aba = "hoje" | "funil" | "pilotos" | "organizacoes";
+type Aba = "hoje" | "leads" | "funil" | "pilotos" | "organizacoes";
 
 function LinhaNegocio({ n, onExcluir }: { n: Negocio; onExcluir?: (n: Negocio) => void }) {
   const situacao = situacaoPasso(n.proximo_passo_em, hojeISO());
@@ -79,6 +86,11 @@ export default function ComercialPage() {
   const [resumo, setResumo] = useState<ResumoFunil | null>(null);
   const [hoje, setHoje] = useState<Hoje | null>(null);
   const [negocios, setNegocios] = useState<Negocio[]>([]);
+  const [leads, setLeads] = useState<Lead[]>([]);
+  const [analise, setAnalise] = useState<DadosAnalise | null>(null);
+  const [buscaLead, setBuscaLead] = useState("");
+  const [leadAberto, setLeadAberto] = useState(false);
+  const [leadEditado, setLeadEditado] = useState<Lead | null>(null);
   const [organizacoes, setOrganizacoes] = useState<Organizacao[]>([]);
   const [pilotos, setPilotos] = useState<PilotoResumo[]>([]);
   const [parados, setParados] = useState<Negocio[]>([]);
@@ -94,14 +106,18 @@ export default function ComercialPage() {
 
   const carregar = useCallback(async () => {
     try {
-      const [r, h, n, o, p, pa] = await Promise.all([
+      const [r, h, n, o, p, pa, l, an] = await Promise.all([
         obter<ResumoFunil>("/comercial/resumo"),
         obter<Hoje>("/comercial/hoje"),
         obter<Negocio[]>("/comercial/negocios"),
         obter<Organizacao[]>("/comercial/organizacoes"),
         obter<PilotoResumo[]>("/comercial/pilotos"),
         obter<Negocio[]>("/comercial/parados"),
+        obter<Lead[]>("/comercial/leads"),
+        obter<DadosAnalise>("/comercial/leads/analise"),
       ]);
+      setLeads(l);
+      setAnalise(an);
       setPilotos(p);
       setParados(pa);
       setResumo(r);
@@ -133,7 +149,7 @@ export default function ComercialPage() {
   // /comercial?aba=pilotos abre direto na aba (usado pelo "Seu dia", no Início).
   useEffect(() => {
     const pedida = new URLSearchParams(window.location.search).get("aba");
-    if (pedida === "hoje" || pedida === "funil" || pedida === "pilotos" || pedida === "organizacoes") setAba(pedida);
+    if (pedida === "hoje" || pedida === "leads" || pedida === "funil" || pedida === "pilotos" || pedida === "organizacoes") setAba(pedida);
   }, []);
 
   async function mover(n: Negocio, etapa: Etapa, motivoPerda?: string) {
@@ -179,8 +195,11 @@ export default function ComercialPage() {
           <button type="button" className="botao" onClick={() => setOrgNovaAberta(true)}>
             Nova organização
           </button>
-          <button type="button" className="botao botao-destaque" onClick={() => setNovoAberto(true)}>
+          <button type="button" className="botao" onClick={() => setNovoAberto(true)}>
             Novo negócio
+          </button>
+          <button type="button" className="botao botao-destaque" onClick={() => setLeadAberto(true)}>
+            Novo lead
           </button>
         </div>
       </div>
@@ -198,6 +217,7 @@ export default function ComercialPage() {
         {(
           [
             ["hoje", "Hoje"],
+            ["leads", `Leads${leads.length ? ` (${leads.length})` : ""}`],
             ["funil", "Funil"],
             ["pilotos", `Pilotos${pilotos.length ? ` (${pilotos.length})` : ""}`],
             ["organizacoes", "Organizações"],
@@ -233,6 +253,79 @@ export default function ComercialPage() {
             <p className="texto-secundario">
               Ainda não há negócios. Comece com “Novo negócio” ou peça no chat para o Negócios propor um.
             </p>
+          )}
+        </div>
+      )}
+
+      {!carregando && aba === "leads" && (
+        <div className="com-grupos">
+          {analise && <AnaliseLeads dados={analise} />}
+          {leads.length === 0 ? (
+            <p className="texto-secundario">Nenhum lead ainda. Cadastre com “Novo lead”.</p>
+          ) : (
+            <section className="painel com-grupo leads-lista">
+            <div className="leads-lista-topo">
+              <h3 className="com-grupo-titulo">
+                Leads <span className="leads-contador">{filtrarLeads(leads, buscaLead).length}</span>
+              </h3>
+              <div className="leads-busca">
+                <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                  <circle cx="11" cy="11" r="7" />
+                  <path d="m20 20-3.5-3.5" />
+                </svg>
+                <input
+                  id="busca-lead"
+                  type="search"
+                  aria-label="Buscar lead"
+                  value={buscaLead}
+                  onChange={(e) => setBuscaLead(e.target.value)}
+                  placeholder="Buscar por nome, especialização, telefone, e-mail ou cidade"
+                />
+              </div>
+            </div>
+            <ul className="com-lista">
+              {filtrarLeads(leads, buscaLead).map((l) => (
+                <li key={l.id} className="com-item">
+                  <div>
+                    <Link href={`/comercial/negocios/${l.id}`} className="com-item-titulo">
+                      {l.nome}
+                    </Link>
+                    <div className="texto-secundario">
+                      {[l.especialidade ?? "Sem especialização", l.cidade, l.origem && `via ${l.origem}`, nomeUsuario(l.responsavel)]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </div>
+                  </div>
+                  <div className="texto-secundario">
+                    {l.telefone && <div className="mono">{l.telefone}</div>}
+                    {l.email && <div>{l.email}</div>}
+                    {l.instagram && <div>@{l.instagram}</div>}
+                  </div>
+                  <div className="com-acoes">
+                    {linkWhatsApp(l.telefone) && (
+                      <a className="botao" href={linkWhatsApp(l.telefone)!} target="_blank" rel="noopener noreferrer">
+                        WhatsApp
+                      </a>
+                    )}
+                    {linkInstagram(l.instagram) && (
+                      <a className="botao" href={linkInstagram(l.instagram)!} target="_blank" rel="noopener noreferrer">
+                        Instagram
+                      </a>
+                    )}
+                    <button type="button" className="botao" onClick={() => setLeadEditado(l)}>
+                      Editar
+                    </button>
+                    <Link href={`/comercial/negocios/${l.id}`} className="botao">
+                      Abrir
+                    </Link>
+                  </div>
+                </li>
+              ))}
+              {filtrarLeads(leads, buscaLead).length === 0 && (
+                <li className="texto-secundario">Nenhum lead encontrado para essa busca.</li>
+              )}
+            </ul>
+            </section>
           )}
         </div>
       )}
@@ -299,6 +392,31 @@ export default function ComercialPage() {
           onSalvar={criarNegocio}
           onCancelar={() => setNovoAberto(false)}
         />
+      </Modal>
+
+      <Modal titulo="Novo lead" aberto={leadAberto} onFechar={() => setLeadAberto(false)}>
+        <LeadForm
+          onSalvo={async () => {
+            setLeadAberto(false);
+            setAba("leads");
+            await carregar();
+          }}
+          onCancelar={() => setLeadAberto(false)}
+        />
+      </Modal>
+
+      <Modal titulo="Editar lead" aberto={leadEditado !== null} onFechar={() => setLeadEditado(null)}>
+        {leadEditado && (
+          <LeadForm
+            key={leadEditado.id}
+            lead={leadEditado}
+            onSalvo={async () => {
+              setLeadEditado(null);
+              await carregar();
+            }}
+            onCancelar={() => setLeadEditado(null)}
+          />
+        )}
       </Modal>
 
       <Modal titulo="Importar planilha" aberto={importarAberto} onFechar={() => setImportarAberto(false)}>

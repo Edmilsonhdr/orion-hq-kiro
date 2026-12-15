@@ -196,7 +196,7 @@ export default function OrganizacaoPage() {
               {org.contatos.map((c) => (
                 <li key={c.id} className="com-item">
                   <div>
-                    {c.nome}{c.cargo ? ` · ${c.cargo}` : ""}
+                    {c.nome}{c.especialidade ? ` · ${c.especialidade}` : ""}{c.cargo ? ` · ${c.cargo}` : ""}{c.instagram ? ` · @${c.instagram}` : ""}
                     <div className="texto-secundario">{[c.email, c.telefone].filter(Boolean).join(" · ")}</div>
                   </div>
                   <button type="button" className="botao com-excluir" onClick={() => removerContato(c.id)} aria-label={`Excluir ${c.nome}`}>
