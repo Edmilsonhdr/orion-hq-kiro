@@ -11194,3 +11194,19 @@ button.gm-cartao.sua-vez { border-color: color-mix(in srgb, #f59e0b 60%, var(--b
     flex-wrap: wrap;
   }
 }
+
+/* Quadro sem raias: cada coluna ocupa a altura da tela e rola só os cartões (título fixo), como no Jira. */
+.tar-raias:not(.com-raias) .tar-coluna {
+  /* --tar-topo: onde o quadro começa (medido na página); 72px = margens de baixo do quadro e do painel. */
+  height: calc(100vh - var(--tar-topo, 320px) - 72px);
+  min-height: 360px;
+}
+.tar-raias:not(.com-raias) .tar-cartoes {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin-right: -6px;
+  padding-right: 6px;
+  scrollbar-width: thin;
+}

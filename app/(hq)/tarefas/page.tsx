@@ -64,7 +64,26 @@ type Painel = { modo: "novo"; status: string } | { modo: "editar"; id: number } 
 type FiltroSalvo = { id: number; nome: string; filtros: Partial<Filtros> & { agrupar?: Agrupamento } };
 const CHAVE_AGRUPAR = "orion-hq:tarefas-raias";
 
+/** Mede onde o quadro começa na página, para as colunas ocuparem só o resto da tela (CSS `--tar-topo`). */
+function useTopoDoQuadro() {
+  const [el, setEl] = useState<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!el) return;
+    const medir = () => el.style.setProperty("--tar-topo", `${Math.round(el.getBoundingClientRect().top + window.scrollY)}px`);
+    medir();
+    const observador = new ResizeObserver(medir);
+    observador.observe(document.body);
+    window.addEventListener("resize", medir);
+    return () => {
+      observador.disconnect();
+      window.removeEventListener("resize", medir);
+    };
+  }, [el]);
+  return setEl;
+}
+
 export default function TarefasPage() {
+  const refQuadro = useTopoDoQuadro();
   const [usuarios, setUsuarios] = useState<string[]>([]);
   const [eu, setEu] = useState("");
   const [vista, setVista] = useState<string>("");
@@ -743,7 +762,7 @@ export default function TarefasPage() {
       )}
 
       {visao === "quadro" ? (
-        <div className={`tar-raias${agrupar !== "nenhum" ? " com-raias" : ""}`}>
+        <div ref={refQuadro} className={`tar-raias${agrupar !== "nenhum" ? " com-raias" : ""}`}>
           {raias(visiveis, agrupar).map((raia, nRaia) => {
             const porColRaia = porColuna(raia.tarefas, colunas);
             const primeiraRaia = nRaia === 0;
