@@ -82,7 +82,10 @@ def test_cron_diario_exige_o_segredo(cliente, dados):
     assert ok.status_code == 200 and ok.json()["status"] == "enviado"
 
 
-def test_feed_ics(cliente, dados):
+def test_feed_ics(cliente, dados, monkeypatch):
+    # Os dados são de novembro de 2026; fixa "hoje" perto deles para caberem na janela do feed.
+    from datetime import datetime
+    monkeypatch.setattr(config, "agora", lambda: datetime(2026, 11, 2, 9, 0, tzinfo=config.TZ))
     url = cliente.get("/api/calendario/feed").json()["url"]
     assert url.startswith("https://hq.exemplo.com/api/calendario/feed.ics?token=dimi.")
     token = url.split("token=")[1]
