@@ -55,6 +55,10 @@ class ConflitoError(Exception):
     """Operação que conflita com o estado atual (ex.: nome de organização repetido)."""
 
 
+class ContatoRepetidoError(ConflitoError):
+    """Já existe um contato com o mesmo telefone ou e-mail."""
+
+
 # --- validação ---
 
 
@@ -395,7 +399,7 @@ def _lead_repetido(cur: Any, dados: dict[str, Any], fora_org: Optional[int] = No
     )
     existente = cur.fetchone()
     if existente:
-        raise ConflitoError(
+        raise ContatoRepetidoError(
             f"Já existe um lead com esse telefone ou e-mail: {existente['nome']}."
         )
 
@@ -440,6 +444,40 @@ def criar_lead(campos: dict[str, Any], autor: str) -> Optional[dict]:
         except psycopg.errors.UniqueViolation:
             raise ConflitoError("Já existe um lead ou organização com esse nome.") from None
     return obter_negocio(negocio_id)
+
+
+# --- lead do formulário da landing ---
+
+PROFISSOES_SITE = ("Nutricionista", "Educador físico", "Clínica", "Outro")
+ORIGEM_SITE = "Landing"
+RESPONSAVEL_SITE = "site"
+
+
+def criar_lead_site(campos: dict[str, Any]) -> str:
+    """Lead deixado no formulário da landing: nome, e-mail, profissão e WhatsApp opcional.
+
+    Devolve "criado" ou "repetido". E-mail ou telefone já cadastrado não duplica o lead;
+    nome igual com outro e-mail vira lead novo, com o e-mail no nome para diferenciar.
+    """
+    if not (campos.get("email") or "").strip():
+        raise ValueError("Informe o e-mail.")
+    profissao = (campos.get("profissao") or "").strip()
+    if profissao not in PROFISSOES_SITE:
+        raise ValueError("Escolha a profissão.")
+    dados = _validar_lead({
+        "nome": campos.get("nome"), "email": campos.get("email"), "telefone": campos.get("telefone"),
+        "especialidade": profissao, "origem": ORIGEM_SITE,
+    })
+    try:
+        criar_lead(dados, RESPONSAVEL_SITE)
+    except ContatoRepetidoError:
+        return "repetido"
+    except ConflitoError:
+        try:
+            criar_lead({**dados, "nome": f"{dados['nome']} ({dados['email']})"}, RESPONSAVEL_SITE)
+        except ConflitoError:
+            return "repetido"
+    return "criado"
 
 
 def editar_lead(negocio_id: int, campos: dict[str, Any], por: str) -> Optional[dict]:

@@ -5,6 +5,7 @@ Todas as rotas ficam sob `/api/*`. Este módulo adiciona o próprio diretório a
 de tratar a pasta como uma função serverless separada).
 """
 
+import json
 import logging
 import os
 import secrets
@@ -25,6 +26,7 @@ from fastapi import (
     status,
 )
 from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from _orion import totp as segundo_fator
@@ -1155,6 +1157,55 @@ class LeadCorpo(BaseModel):
     instagram: str | None = None
     cidade: str | None = None
     origem: str | None = None
+
+
+# --- lead do formulário da landing (público, sem login) ---
+
+ORIGENS_LANDING = ("https://orion-copiloto.com.br", "https://www.orion-copiloto.com.br")
+LEAD_SITE_MAX_POR_HORA = 10
+
+
+def _ip_do_visitante(request: Request) -> str:
+    encaminhado = request.headers.get("x-forwarded-for", "")
+    return (encaminhado.split(",")[0].strip() or (request.client.host if request.client else "")) or "?"
+
+
+@app.post("/api/publico/lead")
+async def lead_da_landing(request: Request) -> JSONResponse:
+    """Recebe o formulário da landing e cria o lead com origem "Landing".
+
+    A landing manda JSON como texto puro (pedido simples, sem preflight). Repetido e
+    campo escondido preenchido (robô) respondem igual ao sucesso. Até 10 envios por IP por hora.
+    """
+    origem = request.headers.get("origin", "")
+    cabecalhos = {"Access-Control-Allow-Origin": origem, "Vary": "Origin"} if origem in ORIGENS_LANDING else {"Vary": "Origin"}
+
+    def responder(codigo: int, corpo: dict) -> JSONResponse:
+        return JSONResponse(corpo, status_code=codigo, headers=cabecalhos)
+
+    chave = f"site:{_ip_do_visitante(request)}"[:50]
+    envios = await run_in_threadpool(
+        db.um,
+        "select count(*) as n from login_tentativas where usuario = %s and criado_em > now() - interval '1 hour'",
+        (chave,),
+    )
+    if envios and envios["n"] >= LEAD_SITE_MAX_POR_HORA:
+        return responder(429, {"detail": "Muitos envios. Tente de novo mais tarde."})
+    await run_in_threadpool(db.executar, "insert into login_tentativas (usuario) values (%s)", (chave,))
+
+    try:
+        corpo = json.loads((await request.body()).decode("utf-8"))
+        if not isinstance(corpo, dict):
+            raise ValueError
+    except (ValueError, UnicodeDecodeError):
+        return responder(422, {"detail": "Envio inválido."})
+    if (corpo.get("site") or "").strip():
+        return responder(201, {"ok": True})
+    try:
+        await run_in_threadpool(comercial.criar_lead_site, corpo)
+    except ValueError as erro:
+        return responder(422, {"detail": str(erro)})
+    return responder(201, {"ok": True})
 
 
 @app.get("/api/comercial/leads")
